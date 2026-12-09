@@ -12,6 +12,9 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # Not tracked: botocore is locked fresh in Dependabot PRs and fails the 72-hour check; update by hand (OPS.md section 6)
+      - dependency-name: "boto3"
+        update-types: ["version-update:semver-minor", "version-update:semver-patch"]
     groups:
       # One PR for routine minor and patch bumps (majors are ignored above)
       python-minor-patch:

@@ -307,6 +307,7 @@ Policy:
 - Dependabot ignores major versions. A security fix that needs a major shows only as a Dependabot alert. Apply it by hand.
 - The cooldown for Python and GitHub Actions is 3 days. It matches the 72-hour supply-chain rule of the org PR reviewer: do not take a release that is less than 72 hours old.
 - Never apply a major version, unless a security fix requires it.
+- Dependabot version updates skip `boto3` (minor and patch are ignored in [dependabot.yml](.github/dependabot.yml)). The cooldown and the `min-release-age` guard in `poetry.toml` do not cover transitive dependencies in Dependabot pull requests: Dependabot does not read `poetry.toml`, so it locks the newest `botocore`, which is usually less than 72 hours old and fails the reviewer. Update `boto3` by hand with the steps below, when a security fix needs it. Poetry then applies the `poetry.toml` guard to `botocore` and `s3transfer`.
 
 To update by hand:
 
