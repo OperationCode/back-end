@@ -3,7 +3,7 @@
 # Pin the exact patch release so a rebuild picks up new Python and Debian
 # security fixes (the floating 3.14-slim tag can be served from a stale cache).
 # Literal tag in FROM so Dependabot can see it; later stages use FROM base.
-FROM python:3.14.10-slim-trixie AS base
+FROM python:3.14.11-slim-trixie AS base
 
 # ============================================================================
 # Build stage: Install depend using Poetry
