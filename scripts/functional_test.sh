@@ -13,8 +13,6 @@
 #   - Server running and accessible
 #
 
-set -e
-
 BASE_URL="${1:-http://localhost:8000}"
 PASS=0
 FAIL=0
@@ -273,7 +271,7 @@ fi
 
 echo ""
 echo "========================================"
-echo "Results: ${GREEN}$PASS passed${NC}, ${RED}$FAIL failed${NC}"
+echo -e "Results: ${GREEN}$PASS passed${NC}, ${RED}$FAIL failed${NC}"
 echo "========================================"
 
 if [[ $FAIL -gt 0 ]]; then
