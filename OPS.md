@@ -25,6 +25,7 @@ How the back-end is built, deployed, rolled back, and debugged.
 ## 2. How images are built
 
 - A pull request builds the image. It pushes nothing.
+- The image is a trimmed Amazon Linux 2023: only the packages the app needs, with no package manager. Add a new system library to the `rootfs` stage in the [Dockerfile](Dockerfile).
 - A merge to `main` pushes `back-end:sha-<commit>-<run id>-<attempt>`. It does not move `:staging` or `:prod`.
 - To rebuild without a code change: Actions > CI > "Run workflow" on `main`. The run then deploys as after a merge. Runs on other branches push nothing.
 - Security setup (environments, IAM roles, trust policies): [`.github/SETUP.md`](.github/SETUP.md).
@@ -100,9 +101,9 @@ The working directory is `/app/src`. For other commands, replace `python manage.
 
 Policy:
 
-- Dependabot runs each Monday. Python and GitHub Actions: one grouped minor/patch pull request each. Docker: no group. The base image is a dated Amazon Linux 2023 tag with its digest; the release also sets the Python and OS package versions, so OS and Python fixes arrive only as a new tag.
+- Dependabot runs each Monday. Python and GitHub Actions: one grouped minor/patch pull request each. Docker: the base image is a dated Amazon Linux 2023 tag and digest. OS and Python fixes arrive only as a new tag.
 - Dependabot ignores major versions. A security fix that needs a major shows only as a Dependabot alert. Apply it by hand.
-- The cooldown for Python, GitHub Actions and Docker is 3 days. It matches the 72-hour supply-chain rule of the org PR reviewer: do not take a release that is less than 72 hours old. For Docker, Dependabot skips the age check when it cannot match the digest, so check the tag age in the pull request.
+- The cooldown for Python, GitHub Actions and Docker is 3 days. It matches the 72-hour supply-chain rule of the org PR reviewer: do not take a release that is less than 72 hours old. For Docker, Dependabot can skip this check, so check the tag age in the pull request.
 - Never apply a major version, unless a security fix requires it.
 - Dependabot version updates skip `boto3` (minor and patch are ignored in [dependabot.yml](.github/dependabot.yml)). The cooldown and the `min-release-age` guard in `poetry.toml` do not cover transitive dependencies in Dependabot pull requests: Dependabot does not read `poetry.toml`, so it locks the newest `botocore`, which is usually less than 72 hours old and fails the reviewer. Update `boto3` by hand with the steps below, when a security fix needs it. Poetry then applies the `poetry.toml` guard to `botocore` and `s3transfer`.
 
