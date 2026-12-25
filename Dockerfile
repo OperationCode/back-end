@@ -51,7 +51,7 @@ RUN --mount=type=cache,target=$POETRY_CACHE_DIR \
 # package manager. --releasever keeps it on the same release as the base image.
 # ECS Exec needs `script` to log sessions. Copy it with its one library, because
 # the full util-linux package adds about 68 MB.
-# The ECS health check (set in operationcode_infra) needs curl or wget: keep it.
+# The ECS health check (set in operationcode_infra) needs curl: keep it.
 FROM base AS rootfs
 RUN dnf install -y --setopt=install_weak_deps=False shadow-utils util-linux && \
     dnf install -y --installroot=/rootfs \
