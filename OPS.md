@@ -32,8 +32,8 @@ C=operationcode-ecs-us-east-2
 ## 2. How images are built
 
 - A pull request builds the image. It pushes nothing.
-- A merge to `main` pushes `back-end:sha-<commit>-<run id>-<attempt>`. The job runs in the `ecr-main` environment and does not wait. It does not move `:staging` or `:prod`.
-- A manual run (Actions > CI > "Run workflow") or a re-run of the build needs `ecr-approval`: a maintainer must approve it. The approved job runs the `ci.yml` of that branch, and its credentials can write any tag, so read that file before you approve. Only runs on `main` deploy.
+- A merge to `main` pushes `back-end:sha-<commit>-<run id>-<attempt>`. It does not move `:staging` or `:prod`.
+- To rebuild without a code change: Actions > CI > "Run workflow" on `main`. The run then deploys as after a merge. Runs on other branches push nothing.
 - Security setup (environments, IAM roles, trust policies): [`.github/SETUP.md`](.github/SETUP.md).
 
 ## 3. Deploy
@@ -46,42 +46,44 @@ A merge to `main` deploys to staging. Production waits for an approval. Each dep
 4. Select "Review deployments", then approve `production`.
 5. When `Deploy to Production` is green, run the migrations on production. Then check the health URL and the logs.
 
-**If a deploy job is red:** ECS goes back to the old image, but the tag stays on the bad image. Wait until ECS is stable, then deploy a good image ([section 4](#4-roll-back)). Do not force a new deployment by hand before that: it starts the bad image.
+**If a deploy job is red:** when ECS cannot start the new image, it goes back to the old one, but the tag stays on the bad image. Deploy a good image ([section 4](#4-roll-back)). Do not force a new deployment by hand before that: it starts the bad image.
 
 ### Migrations
 
 Nothing runs migrations automatically. The new image must run first, because the old one does not have the new migration files. Use the block in [section 5](#5-run-a-management-command-ecs-exec) with these commands:
 
 1. `python manage.py migrate --plan`. `No planned migration operations.` means you are done. Stop if the plan has a destructive operation (`RemoveField`, `DeleteModel`, `RunSQL`) that you did not expect.
-2. `python manage.py migrate`, then `migrate --plan` again. ECS Exec can return 0 when the command fails, so read the output. If it fails on staging, do not approve production.
+2. `python manage.py migrate`, then `python manage.py migrate --plan` again. ECS Exec can return 0 when the command fails, so read the output. If it fails on staging, do not approve production.
+
+If new code cannot start before its migration, merge the migration in an earlier pull request.
 
 ## 4. Roll back
 
-Re-run the `Deploy to Production` job of the last good run (GitHub allows this for 30 days), or revert the pull request and merge. A rollback does not undo migrations.
+Revert the pull request and merge: the revert goes to staging, and then to production after the approval. If that is too slow, use the break-glass commands. Do not re-run staging or production jobs of an old run. A rollback does not undo migrations.
 
 ### Break-glass: deploy by hand
 
-Only when GitHub Actions cannot do it. This goes around the approval, so get the OK of a maintainer first. The job summary of each deployment shows its image tag.
+This goes around the approval, so get the OK of a maintainer first. The block ends with an error if ECS does not deploy the image.
 
 ```bash
-ENV=staging   # or: ENV=prod
-IMAGE=sha-<commit>-<run id>-<attempt>
+ENV="staging"                      # or: ENV="prod"
+IMAGE="sha-COMMIT-RUNID-ATTEMPT"   # copy it from the job summary of a good deployment
 (
   set -euo pipefail
   export AWS_PROFILE=operationcode AWS_REGION=us-east-2
-  C=operationcode-ecs-us-east-2 S=python_backend_$ENV
-  WANT=$(aws ecr batch-get-image --repository-name back-end --image-ids imageTag=$IMAGE --query 'images[0].imageId.imageDigest' --output text)
-  HAVE=$(aws ecr batch-get-image --repository-name back-end --image-ids imageTag=$ENV --query 'images[0].imageId.imageDigest' --output text)
+  C=operationcode-ecs-us-east-2 S="python_backend_$ENV"
+  WANT=$(aws ecr batch-get-image --repository-name back-end --image-ids imageTag="$IMAGE" --query 'images[0].imageId.imageDigest' --output text)
+  HAVE=$(aws ecr batch-get-image --repository-name back-end --image-ids imageTag="$ENV" --query 'images[0].imageId.imageDigest' --output text)
   if [ "$HAVE" != "$WANT" ]; then   # put-image fails if the tag is already on this digest
-    M=$(aws ecr batch-get-image --repository-name back-end --image-ids imageTag=$IMAGE --query 'images[0].imageManifest' --output text)
-    aws ecr put-image --repository-name back-end --image-tag $ENV --image-digest $WANT --image-manifest "$M" --query 'image.imageId'
+    M=$(aws ecr batch-get-image --repository-name back-end --image-ids imageTag="$IMAGE" --query 'images[0].imageManifest' --output text)
+    aws ecr put-image --repository-name back-end --image-tag "$ENV" --image-digest "$WANT" --image-manifest "$M" --query 'image.imageId'
   fi
-  aws ecs update-service --cluster $C --service $S --force-new-deployment --query 'service.deployments[0].id'
-  aws ecs wait services-stable --cluster $C --services $S
-  T=$(aws ecs list-tasks --cluster $C --service-name $S --query 'taskArns[0]' --output text)
-  R=$(aws ecs describe-tasks --cluster $C --tasks "$T" --query 'tasks[0].[healthStatus,containers[0].imageDigest]' --output text)
-  echo "running: $R"
-  echo "wanted:  HEALTHY $WANT"   # the two lines must agree
+  ID=$(aws ecs update-service --cluster "$C" --service "$S" --force-new-deployment --query "service.deployments[?status=='PRIMARY'].id" --output text)
+  while sleep 15; do
+    STATE=$(aws ecs describe-services --cluster "$C" --services "$S" --query "services[0].deployments[?id=='$ID'].rolloutState" --output text)
+    echo "deployment $ID: $STATE"
+    case "$STATE" in COMPLETED) exit 0 ;; FAILED | "") echo "STOP: ECS did not deploy the image"; exit 1 ;; esac
+  done
 )
 ```
 
@@ -97,9 +99,9 @@ T=$(aws ecs list-tasks --cluster $C --service-name $S --query 'taskArns[0]' --ou
 aws ecs execute-command --cluster $C --task "$T" --container $S --interactive --command "python manage.py shell"
 ```
 
-The working directory is `/app/src`. For other commands, replace `python manage.py shell`, for example `python manage.py showmigrations`. Type `exit` to leave. The container runs as a non-root user.
+The working directory is `/app/src`. For other commands, replace `python manage.py shell`, for example `python manage.py showmigrations`. Type `exit` to leave. The app runs as a non-root user, but an ECS Exec session runs as root.
 
-**Warning:** this is a shell inside the live container with database access. Use staging first. Prefer read-only commands. Do not change data unless you have a reviewed plan. The session is recorded only in CloudTrail.
+**Warning:** this is a shell inside the live container with database access. Use staging first. Prefer read-only commands. Do not change data unless you have a reviewed plan. CloudWatch receives the session output, and CloudTrail records the API call.
 
 ## 6. Dependency updates
 
@@ -143,10 +145,10 @@ export AWS_PROFILE=operationcode AWS_REGION=us-east-2
 C=operationcode-ecs-us-east-2
 aws ecs describe-services --cluster $C --services python_backend_prod \
   --query 'services[0].[runningCount,desiredCount,deployments[].[status,rolloutState,taskDefinition],events[:5].message]'
-aws ecs list-tasks --cluster $C --service-name python_backend_prod --desired-status STOPPED
+# If a new task keeps stopping: the stop reason of a stopped task
+T=$(aws ecs list-tasks --cluster $C --service-name python_backend_prod --desired-status STOPPED --query 'taskArns[0]' --output text)
+aws ecs describe-tasks --cluster $C --tasks "$T" --query 'tasks[0].[stoppedReason,containers[0].reason]'
 ```
-
-If a new task keeps stopping, read the stop reason: `aws ecs describe-tasks --cluster $C --tasks <task ARN> --query 'tasks[0].[stoppedReason,containers[0].reason]'`.
 
 Target group health (one target per group, health path `/healthz`):
 
@@ -175,7 +177,7 @@ export AWS_PROFILE=operationcode AWS_REGION=us-east-2
 aws ecs describe-task-definition --task-definition python_backend_prod --query 'taskDefinition.containerDefinitions[0].secrets[?name==`JWT_SECRET_KEY`].name' --output text
 ```
 
-The rotation starts a new deployment of the image that the tag points at. Do it only when the last deployment of that service was good.
+If the last deploy job was red, deploy a good image first ([section 4](#4-roll-back)): the rotation starts a new deployment.
 
 To rotate, do staging first (`SECRET=staging/python_backend`), then prod (`SECRET=prod/python_backend`). Never print the value. This changes one key and keeps the others:
 
