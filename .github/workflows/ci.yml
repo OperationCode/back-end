@@ -5,11 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # Manual rebuild, e.g. to pick up Debian security updates when nothing in the repo changed
+  # Manual rebuild when nothing in the repo changed
   workflow_dispatch:
     inputs:
       no_cache:
-        description: "Build without layer cache (re-runs apt-get upgrade)"
+        description: "Build without layer cache (same pinned OS release, no package upgrade)"
         type: boolean
         default: true
 
