@@ -1,6 +1,6 @@
-# GitHub Actions Docker Push Setup
+# GitHub Actions Push and Deploy Setup
 
-This guide gives the setup that CI must have to push Docker images to ECR. It also gives the security rules for that setup.
+This guide gives the setup that CI must have to push Docker images to ECR and to deploy them to ECS. It also gives the security rules for that setup.
 
 ## How pushes are gated
 
@@ -14,10 +14,17 @@ re-run of any push run       --> docker-build-push   environment ecr-approval  m
                                         |
                                         v
      role GitHubActions-ECR-Push-back-end trusts ONLY the ecr-main and ecr-approval subjects
+
+after the build, on main     --> deploy-staging      environment staging       no wait
+after staging, on main       --> deploy-production   environment production    maintainer approves
+                                        |
+                                        v
+     each deploy job has its own role, which trusts ONLY the environment of that job
 ```
 
 - `ecr-main` can skip the wait because the org ruleset on `main` requires a pull request with code-owner review.
-- Image tags: `:prod` when the ref is `main`, and `:staging` for all other refs. Both tags are in the same ECR repository.
+- The build pushes only `:sha-<commit>-<run id>-<attempt>`. The deploy jobs put `:staging` and `:prod` on that image. All tags are in the same ECR repository.
+- ECR cannot limit a role to one tag, so the staging role can write any tag. It cannot deploy production.
 - The old shared role was deleted. See [The Old Shared Role](#the-old-shared-role-deleted).
 
 ## Required Secret
@@ -30,16 +37,20 @@ gh secret set AWS_ROLE_ARN --repo OperationCode/back-end --body "arn:aws:iam::63
 
 ## Required Environments
 
-Create the two environments in Settings > Environments. Create them **before** a workflow uses them. If a workflow uses an environment that does not exist, GitHub creates it with no protection rules.
+Create the environments in Settings > Environments. Create them **before** a workflow uses them. If a workflow uses an environment that does not exist, GitHub creates it with no protection rules.
 
 | Environment | Required reviewers | Deployment branches and tags |
 |---|---|---|
 | `ecr-main` | None | "Selected branches and tags", with one **branch** rule: `main`. Do not add a tag rule. Do not use "Protected branches only". |
 | `ecr-approval` | The maintainers, at minimum the code owners `irvingpop` and `kylemh` | No restriction |
+| `staging` | None | One **branch** rule: `main` |
+| `production` | `irvingpop` and `kylemh`: one approval, self-approval allowed. Admin bypass is off. | One **branch** rule: `main` |
 
 ## AWS Role
 
-The back-end repository has its own role, `GitHubActions-ECR-Push-back-end`. No other repository uses it.
+The back-end repository has its own push role, `GitHubActions-ECR-Push-back-end`. No other repository uses it. This section describes that role.
+
+The deploy roles are `GitHubActions-Deploy-back-end-staging` and `GitHubActions-Deploy-back-end-production`. Their ARNs are in `ci.yml`, and [operationcode_infra](https://github.com/OperationCode/operationcode_infra) defines them.
 
 ### Trust policy
 
@@ -82,7 +93,7 @@ Rules:
 - Do not add subjects of another repository. Each repository gets its own role.
 - The role must have only this one `Allow` statement. Examine all statements with this command:
   `aws iam get-role --role-name GitHubActions-ECR-Push-back-end --query Role.AssumeRolePolicyDocument`
-- If an assume-role step fails, read the `oidc.sub` line from the "Debug OIDC claims" step. Then correct the environment subject. Never add an old subject back.
+- If an assume-role step fails, correct the environment subject: it is `<prefix>:environment:<environment name>`. Never add an old subject back.
 
 ### Permissions policy (inline)
 
@@ -135,16 +146,12 @@ Before back-end had its own role, back-end and `OperationCode/operationcode-pybo
 
 The role was deleted on 2026-11-23, after both repositories moved to their own roles. The CloudTrail check of its window came back clean. `aws iam get-role --role-name GitHubActions-ECR-Push` now returns `NoSuchEntity`. The gap is closed.
 
-## Deploy to Staging and Prod (maintainers)
-
-The deploy, check, and rollback steps are in [`OPS.md`](../OPS.md#3-deploy-staging-first-then-prod). Read the branch's `.github/workflows/ci.yml` before you approve an `ecr-approval` run, because the approved job runs with that file and its credentials can also write `:prod`.
-
 ## Troubleshooting
 
 ### Build fails with "Error assuming role"
-- Verify the `AWS_ROLE_ARN` secret is set correctly
-- Compare the `oidc.sub` line from "Debug OIDC claims" with the subjects in the trust policy
-- Make sure the job ran in `ecr-main` or `ecr-approval`
+- Build job: verify the `AWS_ROLE_ARN` secret is set correctly
+- Make sure the job ran in `ecr-main` or `ecr-approval` (the job page shows the environment)
+- Compare the subjects in the trust policy with `<prefix>:environment:<environment name>` (see [Trust policy](#trust-policy))
 
 ### Build fails with "AccessDenied" to ECR
 - Verify the IAM role has the inline policy `ecr-push-back-end`

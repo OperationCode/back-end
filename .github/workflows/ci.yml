@@ -188,54 +188,14 @@ jobs:
     permissions:
       id-token: write  # Required for OIDC authentication
       contents: read   # Required to checkout code
+    env:
+      IMAGE_TAG: sha-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      image-tag: ${{ env.IMAGE_TAG }}  # For the job summary
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-
-      - name: Debug OIDC claims
-        run: |
-          echo "repo=${{ github.repository }}"
-          echo "ref=$GITHUB_REF"
-          echo "event=${{ github.event_name }}"
-          echo "head=${{ github.event.pull_request.head.repo.full_name }}"
-          if [ -z "$ACTIONS_ID_TOKEN_REQUEST_URL" ] || [ -z "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" ]; then
-            echo "OIDC env missing"
-            exit 0
-          fi
-          token_json=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" || true)
-          if [ -z "$token_json" ] || [ "$token_json" = "null" ]; then
-            echo "OIDC token missing"
-            exit 0
-          fi
-          OIDC_TOKEN_JSON="$token_json" python - <<'PY'
-          import base64,json,os,sys
-          token_json = os.environ.get("OIDC_TOKEN_JSON","")
-          if not token_json:
-              print("OIDC token missing")
-              sys.exit(0)
-          token = json.loads(token_json).get("value","")
-          if not token:
-              print("OIDC token missing")
-              sys.exit(0)
-          payload = token.split(".")[1]
-          payload += "=" * ((4 - len(payload) % 4) % 4)
-          data = json.loads(base64.urlsafe_b64decode(payload))
-          print(f"oidc.aud={data.get('aud')}")
-          print(f"oidc.sub={data.get('sub')}")
-          PY
-
-      - name: Determine Docker tag
-        id: docker-tag
-        run: |
-          if [ "$GITHUB_REF" == "refs/heads/main" ]; then
-            echo "image=633607774026.dkr.ecr.us-east-2.amazonaws.com/back-end:prod" >> $GITHUB_OUTPUT
-            echo "environment=Production" >> $GITHUB_OUTPUT
-          else
-            echo "image=633607774026.dkr.ecr.us-east-2.amazonaws.com/back-end:staging" >> $GITHUB_OUTPUT
-            echo "environment=Staging" >> $GITHUB_OUTPUT
-          fi
-          echo "Building for ${{ steps.docker-tag.outputs.environment }} with image: ${{ steps.docker-tag.outputs.image }}"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -246,7 +206,7 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          role-session-name: GitHubActions-DockerBuild-${{ steps.docker-tag.outputs.environment }}
+          role-session-name: GitHubActions-DockerBuild
           aws-region: us-east-2
 
       - name: Login to Amazon ECR
@@ -254,24 +214,103 @@ jobs:
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Build and push Docker image
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
           target: runtime
           platforms: linux/arm64
           push: true
-          tags: |
-            ${{ steps.docker-tag.outputs.image }}
+          tags: 633607774026.dkr.ecr.us-east-2.amazonaws.com/back-end:${{ env.IMAGE_TAG }}
           provenance: false
           no-cache: ${{ inputs.no_cache == true }}
           pull: ${{ inputs.no_cache == true }}
           cache-from: type=gha,scope=arm64
           cache-to: type=gha,mode=max,scope=arm64
 
-      - name: Output image URI
+  deploy-staging:
+    name: Deploy to Staging
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    needs: [docker-build-push]
+    environment: staging
+    concurrency: deploy-staging
+    timeout-minutes: 20
+    permissions:
+      id-token: write  # Required for OIDC authentication
+    env:
+      ROLE_ARN: arn:aws:iam::633607774026:role/GitHubActions-Deploy-back-end-staging
+      CLUSTER: operationcode-ecs-us-east-2
+      SERVICE: python_backend_staging
+      REPOSITORY: back-end
+      DEPLOY_TAG: staging
+      DIGEST: ${{ needs.docker-build-push.outputs.digest }}
+      IMAGE_TAG: ${{ needs.docker-build-push.outputs.image-tag }}
+    # All deploy jobs run these same steps; only `env` differs
+    steps: &deploy-steps
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.ROLE_ARN }}
+          role-session-name: GitHubActions-Deploy
+          aws-region: us-east-2
+
+      - name: Put the deploy tag on the digest
         run: |
-          echo "Successfully pushed ${{ steps.docker-tag.outputs.environment }} image:"
-          echo "${{ steps.docker-tag.outputs.image }}"
+          set -euo pipefail
+          CURRENT=$(aws ecr batch-get-image --repository-name "$REPOSITORY" --image-ids imageTag="$DEPLOY_TAG" \
+            --query 'images[0].imageId.imageDigest' --output text)
+          echo ":$DEPLOY_TAG is on $CURRENT, wanted $DIGEST"
+          # put-image fails if the tag is already on this digest
+          if [ "$CURRENT" != "$DIGEST" ]; then
+            MANIFEST=$(aws ecr batch-get-image --repository-name "$REPOSITORY" --image-ids imageDigest="$DIGEST" \
+              --query 'images[0].imageManifest' --output text)
+            aws ecr put-image --repository-name "$REPOSITORY" --image-tag "$DEPLOY_TAG" \
+              --image-digest "$DIGEST" --image-manifest "$MANIFEST" --query 'image.imageId'
+          fi
+
+      - name: Deploy and wait until the service is stable
+        run: |
+          set -euo pipefail
+          aws ecs update-service --cluster "$CLUSTER" --service "$SERVICE" --force-new-deployment \
+            --query 'service.deployments[0].id' --output text
+          aws ecs wait services-stable --cluster "$CLUSTER" --services "$SERVICE"
+
+      # ECS is also stable after an automatic rollback, with the old image
+      - name: Verify the running task
+        run: |
+          set -euo pipefail
+          TASK=$(aws ecs list-tasks --cluster "$CLUSTER" --service-name "$SERVICE" --query 'taskArns[0]' --output text)
+          STATE=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK" \
+            --query 'tasks[0].[healthStatus,containers[0].imageDigest]' --output text)
+          read -r HEALTH RUNNING <<< "$STATE"
+          echo "Task is $HEALTH on $RUNNING, wanted $DIGEST"
+          if [ "$HEALTH" != HEALTHY ] || [ "$RUNNING" != "$DIGEST" ]; then
+            echo "::error::The running task is not a HEALTHY task of the wanted image"
+            exit 1
+          fi
+
+      - name: Write the job summary
+        run: echo "$GITHUB_JOB - image tag $IMAGE_TAG, digest $DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-production:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    needs: [docker-build-push, deploy-staging]
+    environment: production
+    timeout-minutes: 20
+    permissions:
+      id-token: write  # Required for OIDC authentication
+    env:
+      ROLE_ARN: arn:aws:iam::633607774026:role/GitHubActions-Deploy-back-end-production
+      CLUSTER: operationcode-ecs-us-east-2
+      SERVICE: python_backend_prod
+      REPOSITORY: back-end
+      DEPLOY_TAG: prod
+      DIGEST: ${{ needs.docker-build-push.outputs.digest }}
+      IMAGE_TAG: ${{ needs.docker-build-push.outputs.image-tag }}
+    steps: *deploy-steps
 
   # Final status check for branch protection
   ci-success:
@@ -306,4 +345,4 @@ jobs:
       - name: Pass through for non-main branches
         if: github.event_name != 'pull_request' && github.ref != 'refs/heads/main'
         run: |
-          echo "Skipping CI checks for non-main branch (staging build will proceed)"
+          echo "Skipping CI checks for non-main branch (no deployment from this branch)"
