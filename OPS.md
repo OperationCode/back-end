@@ -1,13 +1,6 @@
 # Back-end Operations Runbook
 
-How the back-end is built, deployed, rolled back, and debugged. Each step has a command you can copy. Run all commands from any directory.
-
-Set this once per shell. Every later command uses it:
-
-```bash
-export AWS_PROFILE=operationcode AWS_REGION=us-east-2
-C=operationcode-ecs-us-east-2
-```
+How the back-end is built, deployed, rolled back, and debugged.
 
 ## 1. Overview
 
@@ -94,7 +87,7 @@ ECS Exec is enabled on both services. You need the `session-manager-plugin` (`br
 ```bash
 export AWS_PROFILE=operationcode AWS_REGION=us-east-2
 C=operationcode-ecs-us-east-2
-S=python_backend_prod   # or python_backend_staging
+S=python_backend_staging   # or python_backend_prod
 T=$(aws ecs list-tasks --cluster $C --service-name $S --query 'taskArns[0]' --output text)
 aws ecs execute-command --cluster $C --task "$T" --container $S --interactive --command "python manage.py shell"
 ```
