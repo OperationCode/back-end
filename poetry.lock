@@ -785,13 +785,14 @@ ssh = ["bcrypt (>=3.1.5)"]
 
 [[package]]
 name = "dj-rest-auth"
-version = "7.2.0"
+version = "7.3.0"
 description = "Authentication and Registration in Django Rest Framework"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "dj_rest_auth-7.2.0.tar.gz", hash = "sha256:f77af37da5cf6ee28f03f283a378a2f5761860e72d1d6f2fa3d50e6286000482"},
+    {file = "dj_rest_auth-7.3.0-py3-none-any.whl", hash = "sha256:5050f84e5289bf0f13501e4276cb43dbe94e214bc774b8a2dab9c11c6ff593af"},
+    {file = "dj_rest_auth-7.3.0.tar.gz", hash = "sha256:89ee774f3664f28c3c714ac4c28e338595e840eaad34e4a8f42c3860cefb0b48"},
 ]
 
 [package.dependencies]
@@ -800,6 +801,7 @@ djangorestframework = ">=3.13.0"
 
 [package.extras]
 with-mfa = ["pyotp (>=2.9.0)"]
+with-passkeys = ["webauthn (>=2.0.0)"]
 with-social = ["django-allauth[socialaccount] (>=64.0.0)"]
 
 [[package]]
@@ -825,14 +827,14 @@ bcrypt = ["bcrypt"]
 
 [[package]]
 name = "django-allauth"
-version = "65.23.2"
+version = "65.23.3"
 description = "Integrated set of Django applications addressing authentication, registration, account management as well as 3rd party (social) account authentication."
 optional = false
 python-versions = ">=3.11"
 groups = ["main"]
 files = [
-    {file = "django_allauth-65.23.2-py3-none-any.whl", hash = "sha256:e2e4d20f5a177772bf3f79955c722b7ac64b956946396b792a7b2e09eafe99a4"},
-    {file = "django_allauth-65.23.2.tar.gz", hash = "sha256:cd5be8fee121e25c67646cbf2ea1bfe4dde44553977829c1881087b65ed05c5f"},
+    {file = "django_allauth-65.23.3-py3-none-any.whl", hash = "sha256:02245147372d94304f7767ecd518df32ecc42241707cd6f2c9d4a8cf1412222b"},
+    {file = "django_allauth-65.23.3.tar.gz", hash = "sha256:f95ba11076a8e45589fee1732e881b27563453b19d1fd58814506f3fb4b76487"},
 ]
 
 [package.dependencies]
@@ -1018,14 +1020,14 @@ sftp = ["paramiko (>=1.15)"]
 
 [[package]]
 name = "django-unfold"
-version = "0.112.0"
+version = "0.113.0"
 description = "Modern Django Admin"
 optional = false
 python-versions = "<4.0,>=3.13"
 groups = ["main"]
 files = [
-    {file = "django_unfold-0.112.0-py3-none-any.whl", hash = "sha256:e814dade2a057f2e6579c6378a2104f581879159e68f9412f0700d9c38b044cc"},
-    {file = "django_unfold-0.112.0.tar.gz", hash = "sha256:ced2ed9cbc27d908a79ba6c0c48f9fc5b9503ca1b80a2cd80206dc4865ef9fc8"},
+    {file = "django_unfold-0.113.0-py3-none-any.whl", hash = "sha256:5740c4b313fbb91cdc519598d1faef61c0125e2d18ad71f9c8aa42f4015d895b"},
+    {file = "django_unfold-0.113.0.tar.gz", hash = "sha256:7af03dde67072bd7f934a3764646dc21153a36a2af60243a88559cef10f507b8"},
 ]
 
 [package.dependencies]
