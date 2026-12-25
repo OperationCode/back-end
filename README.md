@@ -122,7 +122,7 @@ This project uses Django Q2 for background task processing. The following tasks 
 **Status:** The `qcluster` worker is intentionally disabled in production: the Dockerfile `CMD` starts Gunicorn only. Tasks will queue in the database but won't be processed.
 
 **To re-enable:**
-1. Run `python manage.py qcluster` as a separate process in production
+1. Run `python manage.py qcluster` as a separate process in production (this needs a change in `operationcode_infra`)
 2. Ensure environment variables are configured: `PYBOT_URL`, `PYBOT_AUTH_TOKEN`, `MAILCHIMP_API_KEY`, `MAILCHIMP_LIST_ID`
 3. To run the worker locally: `python manage.py qcluster`
 

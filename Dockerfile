@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
-# Dated Amazon Linux release, which also locks the package repositories.
-# Literal tag in FROM so Dependabot can see it; later stages build from it.
+# A dated Amazon Linux 2023 tag also locks the package repositories to that release.
+# Updates come only from a new tag (Dependabot), so do not add a dnf upgrade.
 FROM amazonlinux:2023.12.20261217.0@sha256:420626b3a88df1e5f87b9edb925aabe5ba35d1637b7ada340221f84895b61586 AS base
 
 # ============================================================================
@@ -68,7 +68,7 @@ RUN dnf install -y --setopt=install_weak_deps=False shadow-utils util-linux && \
 
 FROM scratch AS os
 COPY --from=rootfs /rootfs /
-# FROM scratch has no environment, so set all of it here
+# FROM scratch has no environment, so set the OS environment here
 ENV PATH=/app/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     LANG=C.UTF-8 \
     PYTHONUNBUFFERED=1
@@ -82,7 +82,7 @@ LABEL org.opencontainers.image.source="https://github.com/operationcode/back-end
 LABEL org.opencontainers.image.description="Operation Code Backend - Development"
 LABEL org.opencontainers.image.licenses="MIT"
 
-# Set environment variables for Python optimization
+# Set environment variables for the app
 ENV PYTHONPATH=/app/src \
     VIRTUAL_ENV=/app/.venv
 
@@ -115,7 +115,7 @@ LABEL org.opencontainers.image.source="https://github.com/operationcode/back-end
 LABEL org.opencontainers.image.description="Operation Code Backend - Django API"
 LABEL org.opencontainers.image.licenses="MIT"
 
-# Set environment variables for Python optimization
+# Set environment variables for the app
 ENV PYTHONPATH=/app/src \
     VIRTUAL_ENV=/app/.venv \
     DJANGO_Q_WORKERS=1
