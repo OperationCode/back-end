@@ -1,9 +1,8 @@
 # syntax=docker/dockerfile:1
 
-# Pin the exact patch release so a rebuild picks up new Python and Debian
-# security fixes (the floating 3.14-slim tag can be served from a stale cache).
-# Literal tag in FROM so Dependabot can see it; later stages use FROM base.
-FROM python:3.14.11-slim-trixie AS base
+# Dated Amazon Linux release, which also locks the package repositories.
+# Literal tag in FROM so Dependabot can see it; later stages build from it.
+FROM amazonlinux:2023.12.20261217.0@sha256:420626b3a88df1e5f87b9edb925aabe5ba35d1637b7ada340221f84895b61586 AS base
 
 # ============================================================================
 # Build stage: Install depend using Poetry
@@ -11,26 +10,19 @@ FROM python:3.14.11-slim-trixie AS base
 FROM base AS builder
 
 # Install build dependencies required for compiling Python packages
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    rm -f /etc/apt/apt.conf.d/docker-clean && \
-    apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    ca-certificates \
-    libpq-dev \
-    curl \
-    && apt-get upgrade -y
+RUN dnf install -y gcc python3.14 python3.14-devel python3.14-pip libpq-devel
 
-# Install Poetry
+# Install Poetry in its own venv. NO_PIP keeps pip out of the app venv.
 ENV POETRY_VERSION=2.5.1 \
-    POETRY_HOME="/opt/poetry" \
     POETRY_NO_INTERACTION=1 \
     POETRY_VIRTUALENVS_IN_PROJECT=1 \
     POETRY_VIRTUALENVS_CREATE=1 \
+    POETRY_VIRTUALENVS_OPTIONS_NO_PIP=1 \
     POETRY_CACHE_DIR=/tmp/poetry_cache
 
 RUN --mount=type=cache,target=/root/.cache \
-    curl -sSL https://install.python-poetry.org | python3 - && \
+    python3.14 -m venv /opt/poetry && \
+    /opt/poetry/bin/pip install "poetry==${POETRY_VERSION}" && \
     ln -s /opt/poetry/bin/poetry /usr/local/bin/poetry
 
 WORKDIR /app
@@ -53,32 +45,45 @@ RUN --mount=type=cache,target=$POETRY_CACHE_DIR \
     poetry install --no-interaction --no-ansi --no-root
 
 # ============================================================================
+# OS stages: a trimmed Amazon Linux root, shared by development and production
+# ============================================================================
+# Install only the runtime packages into an empty root. The final image has no
+# package manager. --releasever keeps it on the same release as the base image.
+# ECS Exec needs `script` to log sessions. Copy it with its one library, because
+# the full util-linux package adds about 68 MB.
+# The ECS health check (set in operationcode_infra) needs curl or wget: keep it.
+FROM base AS rootfs
+RUN dnf install -y --setopt=install_weak_deps=False shadow-utils util-linux && \
+    dnf install -y --installroot=/rootfs \
+      --releasever="$(rpm -q --qf '%{VERSION}' system-release)" \
+      --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+      system-release bash coreutils-single ca-certificates tzdata python3.14 \
+      libpq curl-minimal && \
+    cp /usr/bin/script /rootfs/usr/bin/ && \
+    cp -L /usr/lib64/libutempter.so.0 /rootfs/usr/lib64/ && \
+    groupadd -R /rootfs -r appuser && \
+    useradd -R /rootfs -M -g appuser -u 1000 -d /app appuser && \
+    rm -rf /rootfs/usr/share/python3.14-wheels/pip-*.whl \
+      /rootfs/var/cache/* /rootfs/var/log/*
+
+FROM scratch AS os
+COPY --from=rootfs /rootfs /
+# FROM scratch has no environment, so set all of it here
+ENV PATH=/app/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    LANG=C.UTF-8 \
+    PYTHONUNBUFFERED=1
+
+# ============================================================================
 # Development stage: Full development environment with dev tools
 # ============================================================================
-FROM base AS development
+FROM os AS development
 
 LABEL org.opencontainers.image.source="https://github.com/operationcode/back-end"
 LABEL org.opencontainers.image.description="Operation Code Backend - Development"
 LABEL org.opencontainers.image.licenses="MIT"
 
-# Install runtime dependencies
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    rm -f /etc/apt/apt.conf.d/docker-clean && \
-    apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    libpq5 \
-    curl \
-    && apt-get upgrade -y
-
-# Create non-root user for security
-RUN groupadd -r appuser && \
-    useradd -r -g appuser -u 1000 -m -d /app appuser
-
 # Set environment variables for Python optimization
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app/src \
-    PATH="/app/.venv/bin:$PATH" \
+ENV PYTHONPATH=/app/src \
     VIRTUAL_ENV=/app/.venv
 
 WORKDIR /app
@@ -104,30 +109,14 @@ CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
 # ============================================================================
 # Production/Runtime stage: Minimal production image (DEFAULT)
 # ============================================================================
-FROM base AS runtime
+FROM os AS runtime
 
 LABEL org.opencontainers.image.source="https://github.com/operationcode/back-end"
 LABEL org.opencontainers.image.description="Operation Code Backend - Django API"
 LABEL org.opencontainers.image.licenses="MIT"
 
-# Install only runtime dependencies (no build tools)
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    rm -f /etc/apt/apt.conf.d/docker-clean && \
-    apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    libpq5 \
-    curl \
-    && apt-get upgrade -y
-
-# Create non-root user for security
-RUN groupadd -r appuser && \
-    useradd -r -g appuser -u 1000 -m -d /app appuser
-
 # Set environment variables for Python optimization
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app/src \
-    PATH="/app/.venv/bin:$PATH" \
+ENV PYTHONPATH=/app/src \
     VIRTUAL_ENV=/app/.venv \
     DJANGO_Q_WORKERS=1
 
@@ -140,13 +129,10 @@ COPY --from=builder --chown=appuser:appuser /app/.venv /app/.venv
 COPY --chown=appuser:appuser ./src ./src
 
 # Pre-compile Python bytecode for faster startup.
-# Remove pip from the venv and the system Python: it is not needed at runtime
-# and its vendored urllib3/msgpack/setuptools carry CVEs; the wheel bundled
-# for ensurepip carries them too.
-RUN python -m compileall -q ./src/ && \
-    python -m pip uninstall -y -q pip && \
-    /usr/local/bin/python -m pip uninstall -y -q pip && \
-    rm -f /usr/local/lib/python3.*/ensurepip/_bundled/*.whl
+RUN python -m compileall -q ./src/
+
+# /app is owned by root. Gunicorn needs its control directory there.
+RUN install -d -m 0700 -o appuser -g appuser /app/.gunicorn
 
 # Set working directory to src for running the application
 WORKDIR /app/src
