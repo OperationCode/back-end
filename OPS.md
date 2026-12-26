@@ -32,7 +32,7 @@ How the back-end is built, deployed, rolled back, and debugged.
 
 ## 3. Deploy
 
-A merge to `main` deploys to staging. Production waits for an approval. Each deployment causes a short outage: ECS stops the old task before it starts the new one.
+A merge to `main` deploys to staging. Production waits for an approval. ECS starts the new task before it stops the old one, so a deployment causes no outage.
 
 1. Open the newest run on `main` in Actions > CI. Reject older runs that wait for approval.
 2. Check that `Deploy to Staging` is green, the staging health URL returns 200, and the [logs](#7-logs-and-troubleshooting) show no new errors.
