@@ -124,10 +124,11 @@ ENV PYTHONPATH=/app/src \
 WORKDIR /app
 
 # Copy virtual environment from builder stage (production deps only)
-COPY --from=builder --chown=appuser:appuser /app/.venv /app/.venv
+# No --chown here or below: root owns the code, so the app user cannot change it.
+COPY --from=builder /app/.venv /app/.venv
 
 # Copy application code
-COPY --chown=appuser:appuser ./src ./src
+COPY ./src ./src
 
 # Pre-compile Python bytecode for faster startup.
 RUN python -m compileall -q ./src/
