@@ -32,8 +32,9 @@ COPY pyproject.toml poetry.lock ./
 
 # Install dependencies into a virtual environment
 # Using --mount=type=cache speeds up rebuilds significantly
+# --compile: without .pyc files, each container start compiles all dependencies.
 RUN --mount=type=cache,target=$POETRY_CACHE_DIR \
-    poetry install --only=main --no-interaction --no-ansi --no-root
+    poetry install --only=main --no-interaction --no-ansi --no-root --compile
 
 # ============================================================================
 # Development builder: Install all dependencies including dev tools
