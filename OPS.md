@@ -24,7 +24,7 @@ How the back-end is built, deployed, rolled back, and debugged.
 
 ## 2. How images are built
 
-- A pull request builds the image. It pushes nothing.
+- A pull request builds and smoke tests the image. It pushes nothing.
 - The image is a trimmed Amazon Linux 2023: only the packages the app needs, with no package manager. Add a new system library to the `rootfs` stage in the [Dockerfile](Dockerfile).
 - A merge to `main` pushes `back-end:sha-<commit>-<run id>-<attempt>`. The build job does not move `:staging` or `:prod`; the deploy jobs do.
 - To rebuild without a code change: Actions > CI > "Run workflow" on `main`. The run then deploys as after a merge. Runs on other branches push nothing.
@@ -32,7 +32,7 @@ How the back-end is built, deployed, rolled back, and debugged.
 
 ## 3. Deploy
 
-A merge to `main` deploys to staging. Production waits for an approval. Each deployment causes a short outage: ECS stops the old task before it starts the new one.
+A merge to `main` deploys to staging. Production waits for an approval. ECS starts the new task before it stops the old one, so a deployment causes no outage.
 
 1. Open the newest run on `main` in Actions > CI. Reject older runs that wait for approval.
 2. Check that `Deploy to Staging` is green, the staging health URL returns 200, and the [logs](#7-logs-and-troubleshooting) show no new errors.

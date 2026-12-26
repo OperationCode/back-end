@@ -32,8 +32,9 @@ COPY pyproject.toml poetry.lock ./
 
 # Install dependencies into a virtual environment
 # Using --mount=type=cache speeds up rebuilds significantly
+# --compile: without .pyc files, each container start compiles all dependencies.
 RUN --mount=type=cache,target=$POETRY_CACHE_DIR \
-    poetry install --only=main --no-interaction --no-ansi --no-root
+    poetry install --only=main --no-interaction --no-ansi --no-root --compile
 
 # ============================================================================
 # Development builder: Install all dependencies including dev tools
@@ -123,10 +124,11 @@ ENV PYTHONPATH=/app/src \
 WORKDIR /app
 
 # Copy virtual environment from builder stage (production deps only)
-COPY --from=builder --chown=appuser:appuser /app/.venv /app/.venv
+# No --chown here or below: root owns the code, so the app user cannot change it.
+COPY --from=builder /app/.venv /app/.venv
 
 # Copy application code
-COPY --chown=appuser:appuser ./src ./src
+COPY ./src ./src
 
 # Pre-compile Python bytecode for faster startup.
 RUN python -m compileall -q ./src/
